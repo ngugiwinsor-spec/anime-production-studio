@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#090d14"><title>Private Anime Generator · Motion Prototype</title>
+<style>
+:root{color-scheme:dark;--bg:#090d14;--panel:#121b29;--line:#2b3b52;--text:#edf3fc;--muted:#9aabc1;--gold:#f2bd5b;--blue:#83c4ff;--green:#70d0a0}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+header{padding:16px 18px;border-bottom:1px solid var(--line);background:#101825;position:sticky;top:0;z-index:2}
+h1{font-size:18px;margin:0}header p{margin:3px 0 0;color:var(--muted);font-size:12px}
+main{max-width:1100px;margin:auto;padding:14px;display:grid;gap:12px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:13px}
+label{display:block;font-size:11px;color:var(--muted);margin:0 0 5px}
+input,select,textarea,button{font:inherit}input,select,textarea{width:100%;background:#0b121c;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:10px}
+textarea{min-height:70px;resize:vertical}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+button{border:1px solid var(--line);background:#1b293b;color:var(--text);padding:10px 12px;border-radius:8px;font-weight:650}
+button.primary{background:var(--gold);border-color:var(--gold);color:#17191d}
+button:disabled{opacity:.45}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.stage{padding:0;overflow:hidden;background:#070b11}
+canvas{display:block;width:100%;height:auto;aspect-ratio:16/9;touch-action:pan-y}
+.status{font-size:11px;color:var(--green);margin-top:8px}
+.note{font-size:11px;color:var(--muted)}
+.pill{display:inline-block;border:1px solid var(--line);border-radius:30px;padding:3px 8px;font-size:10px;color:var(--blue);margin-top:8px}
+@media(max-width:600px){.row{grid-template-columns:1fr}main{padding:10px}}
+</style>
+</head>
+<body>
+<header><h1>PRIVATE ANIME GENERATOR</h1><p>Phone-first motion prototype · local processing · no API keys or credits</p><span class="pill">PROTOTYPE 0.1 · PROCEDURAL 2D</span></header>
+<main>
+<section class="panel">
+  <div class="row">
+    <div><label for="action">Movement</label><select id="action"><option value="idle">Standing / breathing</option><option value="walk">Walking</option><option value="run">Running</option><option value="punch">Punch attack</option><option value="kick">Kick attack</option><option value="jump">Jump</option><option value="dodge">Side dodge</option></select></div>
+    <div><label for="duration">Clip length</label><select id="duration"><option value="3">3 seconds</option><option value="5" selected>5 seconds</option><option value="8">8 seconds</option><option value="10">10 seconds</option></select></div>
+  </div>
+  <div style="margin-top:10px"><label for="description">Scene direction (saved with this clip)</label><textarea id="description" placeholder="Example: A young swordsman steps forward, dodges left, then delivers a fast punch."></textarea></div>
+  <div class="actions"><button class="primary" id="generate">Generate motion</button><button id="play">Play preview</button><button id="pause">Pause</button><button id="reset">Reset</button><button id="export">Export WebM</button></div>
+  <div class="status" id="status" aria-live="polite">Ready. Choose a movement and generate a preview.</div>
+</section>
+<section class="panel stage"><canvas id="stage" width="1280" height="720" aria-label="Animation preview"></canvas></section>
+<section class="panel">
+  <strong>What this first engine does</strong>
+  <p class="note">It creates a reusable procedural 2D character motion preview directly in your browser and can record it as a WebM video. It works offline after the page has loaded. This is a real first animation engine, but it is not yet AI-generated anime artwork, detailed character rigging, dialogue lip-sync or multi-character choreography.</p>
+  <p class="note">Your clip and direction stay on this device unless you choose to export or share them. Do not put private project data in the public GitHub source repository.</p>
+</section>
+</main>
+<script>
+(()=>{'use strict';
+const canvas=document.getElementById('stage'),ctx=canvas.getContext('2d');
+const $=id=>document.getElementById(id);let action='idle',duration=5,playing=false,started=0,elapsed=0,raf=0,recorder=null,chunks=[];
+const status=s=>$('status').textContent=s;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const ease=t=>t*t*(3-2*t);
+function line(a,b,c,d,w=12,color='#182337'){ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(c,d);ctx.lineWidth=w;ctx.lineCap='round';ctx.strokeStyle=color;ctx.stroke()}
+function circle(x,y,r,color){ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=color;ctx.fill()}
+function draw(t){
+ const w=canvas.width,h=canvas.height;ctx.clearRect(0,0,w,h);
+ const bg=ctx.createLinearGradient(0,0,0,h);bg.addColorStop(0,'#18283e');bg.addColorStop(.62,'#27364a');bg.addColorStop(1,'#101722');ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);
+ ctx.fillStyle='#d4d8df';ctx.globalAlpha=.12;for(let i=0;i<9;i++){ctx.fillRect(i*170+25,150+(i%3)*34,70,400)}ctx.globalAlpha=1;
+ ctx.fillStyle='#111a28';ctx.fillRect(0,590,w,130);ctx.strokeStyle='#52627a';ctx.globalAlpha=.45;ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(0,590);ctx.lineTo(w,590);ctx.stroke();ctx.globalAlpha=1;
+ const p=t*2*Math.PI*(action==='run'?2.3:action==='walk'?1.2:1);
+ let bob=0,sx=0,lean=0,arm=0,leg=0,air=0;
+ if(action==='idle'){bob=Math.sin(p)*5;arm=Math.sin(p)*.06}
+ if(action==='walk'){bob=Math.abs(Math.sin(p))*12;leg=Math.sin(p)*.65;arm=-Math.sin(p)*.48;sx=Math.sin(t*2)*18}
+ if(action==='run'){bob=Math.abs(Math.sin(p))*24;leg=Math.sin(p)*1.05;arm=-Math.sin(p)*.9;sx=Math.sin(t*2.2)*34;lean=.13}
+ if(action==='punch'){const hit=ease(clamp((t%duration)*2.3,0,1));arm= t%duration<.42?.2+hit*1.1:Math.sin(p)*.08;lean=.1*hit}
+ if(action==='kick'){const hit=ease(clamp(((t%duration)-.25)*2.2,0,1));leg=t%duration<.75?hit*1.35:Math.sin(p)*.08;lean=-.12*hit}
+ if(action==='jump'){air=Math.max(0,Math.sin((t/duration)*Math.PI*2))*105;bob=-air}
+ if(action==='dodge'){sx=Math.sin((t/duration)*Math.PI*2)*150;lean=Math.sin((t/duration)*Math.PI*2)*.35;bob=Math.abs(Math.sin((t/duration)*Math.PI*2))*18}
+ const x=640+sx,y=565+bob-air;
+ // Ground shadow
+ ctx.fillStyle='#05080d';ctx.globalAlpha=.35;ctx.beginPath();ctx.ellipse(640+sx,594,90-air*.25,16,0,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;
+ ctx.save();ctx.translate(x,y);ctx.rotate(lean);
+ const ink='#111a2a',coat='#d8e4f2',trim='#65a9df',skin='#e8b995',hair='#20263a';
+ // legs
+ const l1=Math.sin(p)*leg, l2=-Math.sin(p)*leg;
+ line(-18,-110,-32+l1*35,-35,20,ink);line(-32+l1*35,-35,-42+l1*45,0,17,ink);
+ line(18,-110,30+l2*35,-35,20,ink);line(30+l2*35,-35,45+l2*45,0,17,ink);
+ line(-42+l1*45,0,-8+l1*45,0,14,trim);line(45+l2*45,0,78+l2*45,0,14,trim);
+ // torso and coat
+ ctx.beginPath();ctx.moveTo(-42,-245);ctx.quadraticCurveTo(0,-270,42,-245);ctx.lineTo(32,-112);ctx.quadraticCurveTo(0,-90,-32,-112);ctx.closePath();ctx.fillStyle=coat;ctx.fill();ctx.lineWidth=7;ctx.strokeStyle=ink;ctx.stroke();
+ ctx.beginPath();ctx.moveTo(0,-252);ctx.lineTo(10,-112);ctx.lineWidth=7;ctx.strokeStyle=trim;ctx.stroke();
+ // arms
+ const reach=action==='punch'?Math.max(0,Math.sin(clamp((t%duration)*2.1,0,1)*Math.PI)):0;
+ line(-35,-230,-72-arm*25,-175,17,ink);line(-72-arm*25,-175,-92-arm*30,-130,14,skin);
+ line(35,-230,68+reach*95,-180-arm*18,18,ink);line(68+reach*95,-180-arm*18,85+reach*135,-155-arm*30,14,skin);
+ // head
+ circle(0,-294,43,skin);ctx.beginPath();ctx.arc(0,-304,45,Math.PI*1.02,Math.PI*1.98);ctx.quadraticCurveTo(18,-362,42,-319);ctx.lineTo(30,-300);ctx.lineTo(12,-322);ctx.lineTo(-4,-300);ctx.lineTo(-28,-316);ctx.lineTo(-39,-291);ctx.closePath();ctx.fillStyle=hair;ctx.fill();
+ // eyes and mouth
+ line(-22,-296,-8,-296,4,ink);line(9,-296,24,-296,4,ink);line(-6,-273,8,-272,3,'#8d4f50');
+ ctx.restore();
+ ctx.fillStyle='#eef4fc';ctx.font='bold 22px system-ui';ctx.fillText(action.toUpperCase()+' · PROCEDURAL MOTION',38,54);
+ ctx.fillStyle='#b8c7dc';ctx.font='16px system-ui';ctx.fillText('LOCAL PREVIEW  /  '+duration+' SEC  /  24 FPS',38,82);
+}
+function stopLoop(){playing=false;cancelAnimationFrame(raf)}
+function tick(now){if(!playing)return;elapsed=(now-started)/1000;if(elapsed>=duration){elapsed=duration;draw(elapsed);stopLoop();status('Preview complete. Press Play preview to replay or Export WebM to save.');return}draw(elapsed);raf=requestAnimationFrame(tick)}
+function play(){stopLoop();playing=true;started=performance.now()-elapsed*1000;status('Playing preview…');raf=requestAnimationFrame(tick)}
+$('generate').addEventListener('click',()=>{action=$('action').value;duration=Number($('duration').value);elapsed=0;draw(0);status('Motion generated locally. This prototype uses procedural keyframes, not a remote AI model.')});
+$('play').addEventListener('click',()=>{action=$('action').value;duration=Number($('duration').value);if(elapsed>=duration)elapsed=0;play()});
+$('pause').addEventListener('click',()=>{if(playing){elapsed=Math.min(duration,(performance.now()-started)/1000);stopLoop();draw(elapsed);status('Preview paused.')}});
+$('reset').addEventListener('click',()=>{stopLoop();elapsed=0;draw(0);status('Preview reset.')});
+$('export').addEventListener('click',async()=>{
+ stopLoop();action=$('action').value;duration=Number($('duration').value);elapsed=0;draw(0);
+ if(!canvas.captureStream||!window.MediaRecorder){status('This browser does not support canvas video recording. Try the latest Chrome.');return}
+ const stream=canvas.captureStream(24);let mime='video/webm;codecs=vp9';if(!MediaRecorder.isTypeSupported(mime))mime='video/webm';
+ try{recorder=new MediaRecorder(stream,{mimeType:mime});chunks=[];recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};recorder.onstop=()=>{const blob=new Blob(chunks,{type:'video/webm'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='anime-motion-'+action+'.webm';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);stream.getTracks().forEach(track=>track.stop());status('WebM export created. Play the complete file to verify it.')};recorder.start();status('Recording animation… keep this page open.');const start=performance.now();function record(now){const sec=(now-start)/1000;draw(Math.min(sec,duration));if(sec<duration){requestAnimationFrame(record)}else{recorder.stop()}}requestAnimationFrame(record)}catch(e){stream.getTracks().forEach(track=>track.stop());status('Export failed: '+e.message)}
+});
+draw(0);
+})();
+</script>
+</body></html>
